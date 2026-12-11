@@ -9,12 +9,13 @@
 <body>
   <header>
     <h1>Real-Time Hand Gesture Recognition</h1>
-    <p>MediaPipe Hand Landmarker (WASM + GPU) • Runs 100% in your browser</p>
+    <p>MediaPipe Hand Landmarker (WASM + GPU) • 18 Gestures • Interactive Mode</p>
   </header>
 
   <main class="stage">
     <video id="webcam" autoplay playsinline muted></video>
     <canvas id="overlay"></canvas>
+    <div id="reaction" class="reaction"></div>
     <div class="hud">
       <div id="gestureBadge" class="badge">Gesture: none (0.00)</div>
       <div id="perfBadge" class="badge">FPS: -- | Latency: -- ms</div>
@@ -24,8 +25,11 @@
   <div class="controls">
     <button id="startBtn" class="primary">Start Camera</button>
     <button id="debugBtn">Debug Overlay: ON</button>
+    <button id="soundBtn">Sound FX: OFF</button>
   </div>
   <div id="statusText" class="status">Click "Start Camera" to load MediaPipe Hand Landmarker.</div>
+
+  <section class="gesture-grid" id="gestureGrid"></section>
 
   <script type="module" src="web/app.js"></script>
 </body>

@@ -5,7 +5,6 @@
   --text: #f3f4f6;
   --muted: #9ca3af;
   --accent: #10b981;
-  --warn: #f59e0b;
 }
 
 * {
@@ -27,7 +26,7 @@ body {
 
 header {
   text-align: center;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 header h1 {
@@ -60,6 +59,24 @@ canvas {
   height: 100%;
   object-fit: cover;
   transform: scaleX(-1);
+}
+
+.reaction {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 5rem;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.reaction.show {
+  opacity: 0.9;
+  transform: scale(1.1);
 }
 
 .hud {
@@ -122,4 +139,37 @@ button:disabled {
   margin-top: 10px;
   color: var(--muted);
   font-size: 0.85rem;
+  text-align: center;
+}
+
+.gesture-grid {
+  margin-top: 16px;
+  width: 100%;
+  max-width: 720px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.gesture-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+  transition: border-color 0.15s, color 0.15s, transform 0.15s;
+}
+
+.gesture-card .emoji {
+  display: block;
+  font-size: 1.4rem;
+  margin-bottom: 2px;
+}
+
+.gesture-card.active {
+  border-color: var(--accent);
+  color: var(--text);
+  transform: translateY(-2px);
 }
