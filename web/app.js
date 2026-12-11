@@ -27,16 +27,18 @@ let debugOverlay = true;
 let lastVideoTime = -1;
 let emaFps = 0;
 let prevFrameT = performance.now();
+let lastRenderedGesture = "";
+let lastPerfUpdateT = 0;
 
 // Temporal smoothing & hysteresis state
 let activeLabel = "none";
 let candidateLabel = "none";
 let candidateCount = 0;
-const HOLD_FRAMES = 4;
+const HOLD_FRAMES = 3;
 
 // Dynamic swipe state
 const wristHistory = [];
-const SWIPE_WINDOW = 10;
+const SWIPE_WINDOW = 8;
 let lastSwipeT = 0;
 
 debugBtn.addEventListener("click", () => {
@@ -52,7 +54,8 @@ startBtn.addEventListener("click", async () => {
     await initLandmarker();
     await startCamera();
     running = true;
-    statusText.textContent = "Running. Show your hand to the camera.";
+    statusText.textContent =
+      "Running! Try: open_palm, fist, thumbs_up, thumbs_down, peace, pointing, ok_sign, three, four, rock, call_me, ily, pinch, swipe_left/right.";
     requestAnimationFrame(loop);
   } catch (err) {
     statusText.textContent = `Error: ${err.message}`;
@@ -75,9 +78,9 @@ async function initLandmarker() {
         },
         runningMode: "VIDEO",
         numHands: 1,
-        minHandDetectionConfidence: 0.6,
-        minHandPresenceConfidence: 0.6,
-        minTrackingConfidence: 0.6,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55,
       });
       return;
     } catch {
@@ -102,33 +105,68 @@ async function startCamera() {
   });
 }
 
-function dist(a, b) {
-  return Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+function dist2D(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function isFingerExtended(lm, tipIdx, pipIdx, mcpIdx) {
+  const wrist = lm[0];
+  return dist2D(wrist, lm[tipIdx]) > dist2D(wrist, lm[pipIdx]) * 1.08 &&
+         dist2D(wrist, lm[tipIdx]) > dist2D(wrist, lm[mcpIdx]) * 1.15;
+}
+
+function isThumbExtended(lm) {
+  // Compare thumb tip (4) to pinky MCP (17) vs thumb IP (3) to pinky MCP (17)
+  // and thumb tip to index MCP (5)
+  const palm = Math.max(dist2D(lm[0], lm[9]), 1e-5);
+  return dist2D(lm[4], lm[17]) > dist2D(lm[3], lm[17]) * 1.05 &&
+         dist2D(lm[4], lm[5]) > palm * 0.45;
 }
 
 function classifyLandmarks(lm) {
-  const wrist = lm[0];
-  const palm = Math.max(dist(wrist, lm[9]), 1e-5);
+  const palm = Math.max(dist2D(lm[0], lm[9]), 1e-5);
 
-  const thumbExt = dist(wrist, lm[4]) / dist(wrist, lm[2]) > 1.25;
-  const indexExt = dist(wrist, lm[8]) / dist(wrist, lm[5]) > 1.35;
-  const middleExt = dist(wrist, lm[12]) / dist(wrist, lm[9]) > 1.35;
-  const ringExt = dist(wrist, lm[16]) / dist(wrist, lm[13]) > 1.35;
-  const pinkyExt = dist(wrist, lm[20]) / dist(wrist, lm[17]) > 1.35;
+  const thumb = isThumbExtended(lm);
+  const index = isFingerExtended(lm, 8, 6, 5);
+  const middle = isFingerExtended(lm, 12, 10, 9);
+  const ring = isFingerExtended(lm, 16, 14, 13);
+  const pinky = isFingerExtended(lm, 20, 18, 17);
 
-  const pinchDist = dist(lm[4], lm[8]) / palm;
+  const pinchDist = dist2D(lm[4], lm[8]) / palm;
 
-  if (pinchDist < 0.35 && middleExt && ringExt && pinkyExt) return ["ok_sign", 0.92];
-  if (indexExt && middleExt && ringExt && pinkyExt && thumbExt) return ["open_palm", 0.95];
-  if (!indexExt && !middleExt && !ringExt && !pinkyExt) {
-    if (thumbExt) {
-      return lm[4].y < lm[2].y ? ["thumbs_up", 0.92] : ["thumbs_down", 0.92];
-    }
-    return ["fist", 0.9];
+  // 1. OK sign & Pinch
+  if (pinchDist < 0.35) {
+    if (middle && ring && pinky) return ["ok_sign", 0.94];
+    if (!middle && !ring && !pinky) return ["pinch", 0.90];
   }
-  if (indexExt && middleExt && !ringExt && !pinkyExt) return ["peace", 0.93];
-  if (indexExt && !middleExt && !ringExt && !pinkyExt) return ["pointing", 0.93];
-  return ["none", 0.5];
+
+  // 2. Thumbs Up / Down (4 fingers curled, thumb extended vertically)
+  if (!index && !middle && !ring && !pinky) {
+    const thumbDy = lm[4].y - lm[2].y;
+    const thumbDx = Math.abs(lm[4].x - lm[2].x);
+    if (thumb && Math.abs(thumbDy) > thumbDx * 0.8) {
+      return thumbDy < 0 ? ["thumbs_up", 0.94] : ["thumbs_down", 0.94];
+    }
+    if (!thumb) return ["fist", 0.93];
+  }
+
+  // 3. Call Me (thumb + pinky)
+  if (thumb && !index && !middle && !ring && pinky) return ["call_me", 0.92];
+
+  // 4. I Love You (thumb + index + pinky) & Rock (index + pinky)
+  if (index && !middle && !ring && pinky) {
+    return thumb ? ["ily", 0.93] : ["rock", 0.92];
+  }
+
+  // 5. Counting & standard poses
+  if (index && middle && ring && pinky) {
+    return thumb ? ["open_palm", 0.96] : ["four", 0.92];
+  }
+  if (index && middle && ring && !pinky) return ["three", 0.92];
+  if (index && middle && !ring && !pinky) return ["peace", 0.94];
+  if (index && !middle && !ring && !pinky) return ["pointing", 0.94];
+
+  return ["none", 0.50];
 }
 
 function smoothGesture(rawLabel) {
@@ -154,7 +192,7 @@ function detectSwipe(wrist) {
   const now = performance.now() / 1000;
   wristHistory.push({ x: wrist.x, y: wrist.y, t: now });
   if (wristHistory.length > SWIPE_WINDOW) wristHistory.shift();
-  if (wristHistory.length < SWIPE_WINDOW || now - lastSwipeT < 0.8) return null;
+  if (wristHistory.length < SWIPE_WINDOW || now - lastSwipeT < 0.7) return null;
 
   const first = wristHistory[0];
   const last = wristHistory[wristHistory.length - 1];
@@ -163,13 +201,12 @@ function detectSwipe(wrist) {
 
   const dx = last.x - first.x;
   const dy = last.y - first.y;
-  if (Math.abs(dx) < 0.18) return null;
-  if (Math.abs(dy) / Math.abs(dx) > 0.5) return null;
-  if (Math.abs(dx) / dt < 0.8) return null;
+  if (Math.abs(dx) < 0.16) return null;
+  if (Math.abs(dy) / Math.abs(dx) > 0.55) return null;
+  if (Math.abs(dx) / dt < 0.7) return null;
 
   lastSwipeT = now;
   wristHistory.length = 0;
-  // Video is mirrored in CSS, so invert dx for natural screen direction
   return dx < 0 ? "swipe_right" : "swipe_left";
 }
 
@@ -177,18 +214,22 @@ function drawHand(lm) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.strokeStyle = "#10b981";
   ctx.lineWidth = 2;
+  ctx.beginPath();
   for (const [a, b] of HAND_CONNECTIONS) {
-    ctx.beginPath();
     ctx.moveTo(lm[a].x * canvas.width, lm[a].y * canvas.height);
     ctx.lineTo(lm[b].x * canvas.width, lm[b].y * canvas.height);
-    ctx.stroke();
   }
+  ctx.stroke();
+
   ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
   for (const pt of lm) {
-    ctx.beginPath();
-    ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 3, 0, Math.PI * 2);
-    ctx.fill();
+    const x = pt.x * canvas.width;
+    const y = pt.y * canvas.height;
+    ctx.moveTo(x + 3, y);
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
   }
+  ctx.fill();
 }
 
 function loop() {
@@ -226,9 +267,17 @@ function loop() {
     prevFrameT = now;
     emaFps = emaFps === 0 ? instFps : 0.9 * emaFps + 0.1 * instFps;
 
-    gestureBadge.textContent = `Gesture: ${label} (${conf.toFixed(2)})`;
-    gestureBadge.classList.toggle("active", label !== "none");
-    perfBadge.textContent = `FPS: ${emaFps.toFixed(1)} | Latency: ${latencyMs.toFixed(1)} ms`;
+    const badgeText = `Gesture: ${label} (${conf.toFixed(2)})`;
+    if (badgeText !== lastRenderedGesture) {
+      lastRenderedGesture = badgeText;
+      gestureBadge.textContent = badgeText;
+      gestureBadge.classList.toggle("active", label !== "none");
+    }
+
+    if (now - lastPerfUpdateT > 200) {
+      lastPerfUpdateT = now;
+      perfBadge.textContent = `FPS: ${emaFps.toFixed(1)} | Latency: ${latencyMs.toFixed(1)} ms`;
+    }
   }
 
   requestAnimationFrame(loop);
